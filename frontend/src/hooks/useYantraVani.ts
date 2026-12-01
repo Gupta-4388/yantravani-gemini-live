@@ -13,6 +13,8 @@ import type {
 export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
 
 const WAVE_BARS = 28;
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+const WS_URL = import.meta.env.VITE_WS_URL || 'ws://127.0.0.1:8000/ws/live';
 
 function nowTimeLabel(): string {
   return new Date().toLocaleTimeString('en-IN', {
@@ -66,7 +68,7 @@ export function useYantraVani() {
 
   const hydrateState = useCallback(async () => {
     try {
-      const res = await fetch('/api/state');
+      const res = await fetch(`${API_BASE_URL}/api/state`);
       if (!res.ok) return;
       const data = (await res.json()) as FloorState;
       setFloorState(data);
@@ -299,9 +301,7 @@ export function useYantraVani() {
       setConnectionState('connecting');
       setSessionSeconds(0);
 
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${proto}//${window.location.host}/ws/live`;
-      const ws = new WebSocket(wsUrl);
+      const ws = new WebSocket(WS_URL);
       ws.binaryType = 'arraybuffer';
       wsRef.current = ws;
 
@@ -398,7 +398,7 @@ export function useYantraVani() {
 
   const resetDemo = useCallback(async () => {
     try {
-      const res = await fetch('/api/reset-demo', { method: 'POST' });
+      const res = await fetch(`${API_BASE_URL}/api/reset-demo`, { method: 'POST' });
       if (!res.ok) return;
       const data = (await res.json()) as FloorState;
       setFloorState(data);

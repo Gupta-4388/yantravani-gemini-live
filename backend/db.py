@@ -30,7 +30,9 @@ def utc_now_iso() -> str:
 def get_connection(db_path: str | Path | None = None) -> sqlite3.Connection:
     """Open a SQLite connection configured with WAL mode and foreign keys."""
     resolved = resolve_db_path(db_path)
-    resolved.parent.mkdir(parents=True, exist_ok=True)
+    db_dir = os.path.dirname(os.path.abspath(str(resolved)))
+    if db_dir:
+        os.makedirs(db_dir, exist_ok=True)
     conn = sqlite3.connect(str(resolved), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL;")

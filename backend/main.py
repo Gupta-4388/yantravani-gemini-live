@@ -41,14 +41,15 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="YantraVani Backend", version="0.2.2", lifespan=lifespan)
 
 cors_origins = [
-    origin.strip()
+    origin.strip().rstrip("/")
     for origin in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
     if origin.strip()
 ]
+allow_wildcard_cors = "*" in cors_origins
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=cors_origins,
-    allow_credentials=True,
+    allow_origins=["*"] if allow_wildcard_cors else cors_origins,
+    allow_credentials=not allow_wildcard_cors,
     allow_methods=["*"],
     allow_headers=["*"],
 )
