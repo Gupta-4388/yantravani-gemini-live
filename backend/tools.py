@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from cmms_client import CmmsClient
 from db import get_connection, get_floor_state, utc_now_iso
 
 VERNACULAR_ALIAS_MAP: dict[str, list[str]] = {
@@ -15,66 +16,119 @@ VERNACULAR_ALIAS_MAP: dict[str, list[str]] = {
     "garmi": ["thermal", "overheat", "temperature"],
     "heat": ["thermal", "overheat", "temperature"],
     "vedi": ["thermal", "overheat", "temperature"],
+    "vechaga": ["thermal", "overheat", "temperature"],
     "tapman": ["thermal", "temperature"],
     "tapa": ["thermal", "overheat"],
     "jal": ["overheat", "coil", "thermal"],
     "avuthundi": ["overheat", "alarm"],
-    # Sound / Bearing / Vibration (Hinglish + Tenglish)
+    # Sound / Bearing / Vibration / Screech / Jam (Hinglish + Tenglish)
     "awaz": ["bearing", "humming", "vibration", "seizure", "noise"],
     "aawaz": ["bearing", "humming", "vibration", "seizure", "noise"],
     "shor": ["bearing", "humming", "vibration", "noise"],
     "shabdham": ["bearing", "humming", "vibration", "noise"],
     "chappudu": ["bearing", "humming", "vibration", "noise"],
-    "vasthundi": ["bearing", "humming", "vibration", "seizure"],
     "nundi": ["bearing", "spindle", "front", "side"],
     "cheyyi": ["check", "inspect", "verify", "diagnose"],
     "ghunghun": ["humming", "bearing", "vibration"],
     "humming": ["humming", "bearing", "seizure", "vibration"],
+    "kichkich": ["bearing", "seizure", "grinding", "screech"],
+    "screech": ["bearing", "seizure", "grinding"],
+    "grinding": ["grinding", "bearing", "seizure"],
+    "jam": ["seizure", "bearing", "spindle"],
+    "jaam": ["seizure", "bearing", "spindle"],
+    "stuck": ["seizure", "bearing", "spindle"],
     "vibration": ["vibration", "bearing", "humming", "seizure", "runout"],
     "kampan": ["vibration", "bearing", "runout"],
+    "aduru": ["vibration", "bearing", "humming"],
+    "adhirindi": ["vibration", "bearing", "humming"],
     "katkat": ["bearing", "seizure", "chuck"],
     "bearing": ["bearing", "skf", "6205", "spindle", "seizure"],
-    # Coolant / Oil / Pressure (Hinglish + Tenglish)
+    # False Thermal Trip / Probe / Wiring (Hinglish + Tenglish)
+    "thanda": ["cool", "thermistor", "pt100", "probe", "harness"],
+    "challaga": ["cool", "thermistor", "pt100", "probe", "harness"],
+    "taar": ["harness", "probe", "pt100", "thermistor"],
+    "wire": ["harness", "probe", "pt100", "thermistor"],
+    "pt100": ["pt100", "thermistor", "probe", "harness"],
+    "thermistor": ["thermistor", "pt100", "probe", "harness"],
+    "toota": ["open", "broken", "harness"],
+    "cut": ["open", "broken", "harness"],
+    # Coolant / Oil / Pressure Drop (Hinglish + Tenglish)
     "paani": ["coolant", "flow", "pressure", "pump"],
     "pani": ["coolant", "flow", "pressure", "pump"],
     "neeru": ["coolant", "flow", "pressure", "pump"],
     "nillu": ["coolant", "flow", "pressure"],
     "tel": ["oil", "hydraulic", "grease", "coolant"],
+    "takkuva": ["low", "drop", "pressure", "coolant"],
+    "kam": ["low", "drop", "pressure", "coolant"],
+    "low": ["low", "pressure", "drop", "coolant"],
+    "drop": ["drop", "pressure", "coolant", "hydraulic"],
+    "leak": ["weep", "seal", "hydraulic", "coolant"],
     "pressure": ["pressure", "coolant", "hydraulic", "bar"],
     "coolant": ["coolant", "flow", "pressure", "strainer", "pump"],
-    # Faults / Trips / Safety
-    "band": ["alarm", "fault", "trip", "interlock"],
-    "bandh": ["alarm", "fault", "trip", "interlock"],
+    # Faults / Trips / LOTO Lockout Safety
+    "band": ["alarm", "fault", "trip", "interlock", "isolate"],
+    "bandh": ["alarm", "fault", "trip", "interlock", "isolate"],
+    "aapandi": ["isolate", "loto", "lockout", "415v"],
     "trip": ["overload", "interlock", "relay", "alarm"],
     "suraksha": ["loto", "lockout", "415v", "safety"],
     "safety": ["loto", "lockout", "415v", "safety"],
+    "loto": ["loto", "lockout", "tagout", "415v", "multimeter"],
+    "lockout": ["lockout", "loto", "415v", "breaker"],
     "current": ["415v", "loto", "voltage", "multimeter"],
     "bijli": ["415v", "loto", "voltage", "breaker"],
+    "breaker": ["breaker", "415v", "loto", "isolate"],
+    # Store Bin & Parts Lookup
+    "bin": ["bin", "bearing", "skf", "sensor", "relay"],
+    "godown": ["bin", "bearing", "skf", "spare"],
+    "stock": ["bearing", "skf", "coolant", "relay"],
+    "undi": ["available", "bearing", "stock"],
+    "kitna": ["available", "stock", "bearing"],
 }
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
+_NEGATION_MARKERS = {"nahi", "nhi", "ledu", "kaadu", "kadu", "illa", "mat"}
 _VERNACULAR_STOPWORDS = {
     "lo", "par", "pe", "ke", "ka", "ki", "ko", "mein", "me", "hai", "nahi",
     "se", "aur", "aa", "raha", "rahi", "karo", "batao", "side", "manual",
-    "wait", "stop", "check", "fault",
+    "wait", "stop", "check", "fault", "haan", "avunu", "vaddu", "aagandi",
+    "ruko", "rukko", "cancel", "confirm", "chala", "bahut", "ee", "inka",
+    "vasthundi", "avuthundi", "bilkul", "lagta", "kaani", "ayyindemo", "choodu",
 }
 
 
 def expand_vernacular_query(query: str, alarm_code: str | None = None) -> tuple[list[str], list[str]]:
     """Expand Hinglish/Tenglish shop-floor tokens into safe English FTS5 terms.
 
+    Handles negated vernacular symptoms (e.g. ``coolant low nahi hai``, ``vibration nahi hai``)
+    by suppressing up to two immediately preceding non-numeric symptom words.
     Returns ``(fts_terms, expanded_aliases)``.
     """
     raw_tokens = [tok.lower() for tok in _TOKEN_RE.findall(query or "")]
+
+    # Suppress explicitly negated preceding symptom tokens (e.g. "coolant low nahi")
+    filtered_tokens: list[str] = []
+    for tok in raw_tokens:
+        if tok in _NEGATION_MARKERS:
+            popped = 0
+            while filtered_tokens and popped < 2:
+                prev = filtered_tokens[-1]
+                if prev.isdigit() or prev in {"vmc", "cnc", "lathe", "comp"}:
+                    break
+                filtered_tokens.pop()
+                if prev not in _VERNACULAR_STOPWORDS:
+                    popped += 1
+            continue
+        filtered_tokens.append(tok)
+
     if alarm_code:
-        raw_tokens.extend(tok.lower() for tok in _TOKEN_RE.findall(alarm_code))
+        filtered_tokens.extend(tok.lower() for tok in _TOKEN_RE.findall(alarm_code))
 
     fts_terms: list[str] = []
     expanded_aliases: list[str] = []
     seen_terms: set[str] = set()
     seen_aliases: set[str] = set()
 
-    for tok in raw_tokens:
+    for tok in filtered_tokens:
         if len(tok) < 2 and not tok.isdigit():
             continue
         if tok not in _VERNACULAR_STOPWORDS and tok not in seen_terms:
@@ -264,6 +318,13 @@ def check_spare_parts(
                 "parts": [],
             }
 
+        cmms = CmmsClient()
+        if cmms.mode == "live":
+            for item in matches:
+                ext = cmms.check_external_part_availability(item["part_sku"])
+                if ext is not None:
+                    item["cmms_live_stock"] = ext
+
         return {
             "status": "ok",
             "retryable": False,
@@ -399,8 +460,9 @@ def commit_maintenance_action(
     action_id: str,
     technician_confirmed: bool,
     db_path: str | Path | None = None,
+    cmms_client: CmmsClient | None = None,
 ) -> dict[str, Any]:
-    """Phase 2 atomic write: execute confirmed pending action across work_orders, inventory, and machines."""
+    """Phase 2 atomic write: execute confirmed pending action across SQLite and CMMS REST API."""
     clean_action_id = (action_id or "").strip().upper()
     if not technician_confirmed:
         return {
@@ -411,6 +473,9 @@ def commit_maintenance_action(
 
     conn = get_connection(db_path)
     mutations: list[dict[str, Any]] = []
+    wo_row: dict[str, Any] = {}
+    wo_mut_id = ""
+    draft_snapshot: dict[str, Any] = {}
     try:
         conn.execute("BEGIN IMMEDIATE;")
         draft = conn.execute(
@@ -431,6 +496,7 @@ def commit_maintenance_action(
                 "retryable": False,
                 "message": f"Pending action '{clean_action_id}' is already '{draft['status']}'.",
             }
+        draft_snapshot = dict(draft)
 
         machine_row = conn.execute(
             "SELECT * FROM machines WHERE machine_id = ?;",
@@ -513,8 +579,9 @@ def commit_maintenance_action(
             """
             INSERT INTO work_orders (
                 wo_id, machine_id, fault_summary, cited_doc_id,
-                reserved_part_sku, reserved_qty, loto_verified, priority, status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                reserved_part_sku, reserved_qty, loto_verified, priority, status,
+                cmms_sync_status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """,
             (
                 wo_id,
@@ -526,36 +593,29 @@ def commit_maintenance_action(
                 draft["loto_required"],
                 draft["priority"],
                 "OPEN",
+                "PENDING",
                 now,
             ),
         )
         wo_row = dict(conn.execute("SELECT * FROM work_orders WHERE wo_id = ?;", (wo_id,)).fetchone())
-        mutations.append(
-            _record_mutation(
-                conn,
-                now,
-                "commit_maintenance_action",
-                "work_orders",
-                wo_id,
-                {},
-                wo_row,
-                draft["readback_summary_en"],
-            )
+        wo_mut = _record_mutation(
+            conn,
+            now,
+            "commit_maintenance_action",
+            "work_orders",
+            wo_id,
+            {},
+            wo_row,
+            draft["readback_summary_en"],
         )
+        wo_mut_id = wo_mut["mutation_id"]
+        mutations.append(wo_mut)
 
         conn.execute(
             "UPDATE pending_actions SET status = 'COMMITTED', resolved_at = ? WHERE action_id = ?;",
             (now, clean_action_id),
         )
         conn.commit()
-        return {
-            "status": "ok",
-            "retryable": False,
-            "action_id": clean_action_id,
-            "work_order": wo_row,
-            "mutations": mutations,
-            "message": f"Work Order {wo_id} committed and machine {draft['machine_id']} placed UNDER_MAINTENANCE.",
-        }
     except Exception as exc:
         conn.rollback()
         return {
@@ -565,6 +625,65 @@ def commit_maintenance_action(
         }
     finally:
         conn.close()
+
+    # Push to configured CMMS REST API after releasing SQLite write lock; degrade to QUEUED_RETRY on timeout/5xx
+    client = cmms_client or CmmsClient()
+    cmms_sync = client.sync_work_order_and_reservation(
+        local_wo_id=wo_row["wo_id"],
+        machine_id=draft_snapshot["machine_id"],
+        fault_summary=draft_snapshot["fault_summary"],
+        priority=draft_snapshot["priority"],
+        cited_doc_id=draft_snapshot["cited_doc_id"],
+        loto_verified=bool(draft_snapshot["loto_required"]),
+        part_sku=draft_snapshot["part_sku"],
+        qty_to_reserve=int(draft_snapshot["qty_to_reserve"] or 0),
+        db_path=db_path,
+    )
+
+    conn2 = get_connection(db_path)
+    try:
+        conn2.execute(
+            """
+            UPDATE work_orders
+            SET cmms_sync_status = ?, cmms_external_id = ?, cmms_latency_ms = ?
+            WHERE wo_id = ?;
+            """,
+            (
+                cmms_sync["cmms_sync_status"],
+                cmms_sync.get("cmms_external_id"),
+                cmms_sync.get("cmms_latency_ms"),
+                wo_row["wo_id"],
+            ),
+        )
+        wo_row = dict(conn2.execute("SELECT * FROM work_orders WHERE wo_id = ?;", (wo_row["wo_id"],)).fetchone())
+        conn2.execute(
+            "UPDATE audit_mutations SET after_json = ? WHERE mutation_id = ?;",
+            (json.dumps(wo_row, ensure_ascii=False), wo_mut_id),
+        )
+        conn2.commit()
+        for mut in mutations:
+            if mut["mutation_id"] == wo_mut_id:
+                mut["after"] = wo_row
+    finally:
+        conn2.close()
+
+    ext_note = (
+        f" CMMS {cmms_sync['cmms_sync_status']} ({cmms_sync['cmms_external_id']})."
+        if cmms_sync.get("cmms_external_id")
+        else f" CMMS status: {cmms_sync['cmms_sync_status']}."
+    )
+    return {
+        "status": "ok",
+        "retryable": False,
+        "action_id": clean_action_id,
+        "work_order": wo_row,
+        "cmms_sync": cmms_sync,
+        "mutations": mutations,
+        "message": (
+            f"Work Order {wo_row['wo_id']} committed and machine {draft_snapshot['machine_id']} "
+            f"placed UNDER_MAINTENANCE.{ext_note}"
+        ),
+    }
 
 
 def cancel_pending_action(

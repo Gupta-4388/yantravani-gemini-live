@@ -32,6 +32,9 @@ export interface WorkOrder {
   loto_verified: number;
   priority: string;
   status: string;
+  cmms_sync_status?: string | null;
+  cmms_external_id?: string | null;
+  cmms_latency_ms?: number | null;
   created_at: string;
 }
 
@@ -68,6 +71,9 @@ export interface ProviderInfo {
   location: string | null;
   voice: string;
   language_code: string;
+  vertex_auth_mode?: string | null;
+  cmms_mode?: 'sandbox' | 'live' | string;
+  cmms_endpoint?: string;
 }
 
 export interface FloorState {

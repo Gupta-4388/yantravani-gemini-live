@@ -117,8 +117,36 @@ CREATE TABLE IF NOT EXISTS work_orders (
     loto_verified INTEGER NOT NULL DEFAULT 1,
     priority TEXT NOT NULL,
     status TEXT NOT NULL,
+    cmms_sync_status TEXT NOT NULL DEFAULT 'PENDING',
+    cmms_external_id TEXT,
+    cmms_latency_ms INTEGER,
     created_at TEXT NOT NULL,
     FOREIGN KEY (machine_id) REFERENCES machines(machine_id)
+);
+
+CREATE TABLE IF NOT EXISTS cmms_sandbox_orders (
+    external_wo_id TEXT PRIMARY KEY,
+    local_wo_id TEXT NOT NULL,
+    machine_id TEXT NOT NULL,
+    fault_summary TEXT NOT NULL,
+    priority TEXT NOT NULL,
+    cited_doc_id TEXT NOT NULL,
+    loto_verified INTEGER NOT NULL,
+    part_sku TEXT,
+    reserved_qty INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cmms_sandbox_events (
+    event_id TEXT PRIMARY KEY,
+    endpoint TEXT NOT NULL,
+    method TEXT NOT NULL,
+    http_status INTEGER NOT NULL,
+    request_json TEXT NOT NULL,
+    response_json TEXT NOT NULL,
+    latency_ms INTEGER NOT NULL,
+    created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS audit_mutations (
@@ -362,8 +390,9 @@ def _seed_data(conn: sqlite3.Connection) -> None:
         """
         INSERT INTO work_orders (
             wo_id, machine_id, fault_summary, cited_doc_id,
-            reserved_part_sku, reserved_qty, loto_verified, priority, status, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            reserved_part_sku, reserved_qty, loto_verified, priority, status,
+            cmms_sync_status, cmms_external_id, cmms_latency_ms, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """,
         (
             "WO-1041",
@@ -375,9 +404,23 @@ def _seed_data(conn: sqlite3.Connection) -> None:
             1,
             "MEDIUM",
             "CLOSED",
+            "SYNCED",
+            "CMMS-WO-1000",
+            12,
             "2026-09-14T11:30:00Z",
         ),
     )
+
+
+def _ensure_work_order_cmms_columns(conn: sqlite3.Connection) -> None:
+    """Migrate existing pre-Stage-2 SQLite databases non-destructively."""
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(work_orders);").fetchall()}
+    if "cmms_sync_status" not in cols:
+        conn.execute("ALTER TABLE work_orders ADD COLUMN cmms_sync_status TEXT NOT NULL DEFAULT 'PENDING';")
+    if "cmms_external_id" not in cols:
+        conn.execute("ALTER TABLE work_orders ADD COLUMN cmms_external_id TEXT;")
+    if "cmms_latency_ms" not in cols:
+        conn.execute("ALTER TABLE work_orders ADD COLUMN cmms_latency_ms INTEGER;")
 
 
 def init_db(db_path: str | Path | None = None, reset: bool = False) -> Path:
@@ -389,7 +432,10 @@ def init_db(db_path: str | Path | None = None, reset: bool = False) -> Path:
     conn = get_connection(resolved)
     try:
         conn.executescript(SCHEMA_SQL)
+        _ensure_work_order_cmms_columns(conn)
         if reset:
+            conn.execute("DELETE FROM cmms_sandbox_events;")
+            conn.execute("DELETE FROM cmms_sandbox_orders;")
             conn.execute("DELETE FROM audit_mutations;")
             conn.execute("DELETE FROM work_orders;")
             conn.execute("DELETE FROM pending_actions;")

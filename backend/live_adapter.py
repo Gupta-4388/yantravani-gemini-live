@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import base64
+import json
 import logging
 import os
 import re
+import tempfile
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +15,7 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
+from cmms_client import get_cmms_info
 from transliterator import strip_control_tokens
 
 logger = logging.getLogger("yantravani")
@@ -245,6 +249,50 @@ class LiveSettings:
     gemini_api_key: str
     google_cloud_project: str
     location: str | None = None
+    vertex_auth_mode: str | None = None
+
+
+def _configure_vertex_credentials() -> tuple[bool, str]:
+    """Ensure GOOGLE_APPLICATION_CREDENTIALS points to a readable service-account file.
+
+    Supports either an existing ``GOOGLE_APPLICATION_CREDENTIALS`` path or an inline/base64
+    ``GCP_SERVICE_ACCOUNT_JSON`` env var (ideal for Render stateless containers).
+    """
+    inline_sa = os.getenv("GCP_SERVICE_ACCOUNT_JSON", "").strip()
+    if inline_sa:
+        raw_json = inline_sa
+        if not inline_sa.lstrip().startswith("{"):
+            try:
+                raw_json = base64.b64decode(inline_sa).decode("utf-8")
+            except Exception as exc:
+                logger.warning("Invalid base64 in GCP_SERVICE_ACCOUNT_JSON: %s", exc)
+                return False, "invalid_inline_sa"
+        try:
+            parsed = json.loads(raw_json)
+            if not isinstance(parsed, dict) or not parsed.get("client_email") or not parsed.get("private_key"):
+                logger.warning("GCP_SERVICE_ACCOUNT_JSON missing required service-account fields.")
+                return False, "invalid_inline_sa"
+        except Exception as exc:
+            logger.warning("Invalid JSON in GCP_SERVICE_ACCOUNT_JSON: %s", exc)
+            return False, "invalid_inline_sa"
+
+        sa_path = Path(tempfile.gettempdir()) / "yantravani_gcp_sa.json"
+        sa_path.write_text(json.dumps(parsed), encoding="utf-8")
+        try:
+            os.chmod(sa_path, 0o600)
+        except OSError:
+            pass
+        os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(sa_path)
+        return True, "inline_service_account"
+
+    gac_path = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+    if gac_path:
+        if Path(gac_path).is_file():
+            return True, "credentials_file"
+        logger.warning("GOOGLE_APPLICATION_CREDENTIALS file not found at '%s'.", gac_path)
+        return False, "missing_credentials_file"
+
+    return True, "adc_default"
 
 
 def load_live_settings() -> LiveSettings:
@@ -252,25 +300,50 @@ def load_live_settings() -> LiveSettings:
     if _ENV_PATH.exists():
         load_dotenv(_ENV_PATH, override=True)
 
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    aistudio_model = os.getenv("AISTUDIO_LIVE_MODEL", "gemini-2.5-flash-native-audio-preview-12-2025").strip()
+
     raw = os.getenv("LIVE_PROVIDER", "ai_studio").strip().lower()
     if raw in {"vertex", "vertexai", "google_cloud"}:
         location = os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1").strip()
         if location == "global":
             raise ValueError("Live API on Vertex AI requires a regional endpoint (e.g. us-central1), not 'global'.")
+
+        project = os.getenv("GOOGLE_CLOUD_PROJECT", "").strip()
+        creds_ok, auth_mode = _configure_vertex_credentials()
+        if not creds_ok and gemini_key and "your_google_ai_studio" not in gemini_key:
+            logger.warning(
+                "LIVE_PROVIDER=vertex credentials misconfigured (project=%r, auth=%s); falling back cleanly to AI Studio.",
+                project,
+                auth_mode,
+            )
+            return LiveSettings(
+                provider="ai_studio",
+                model=aistudio_model,
+                gemini_api_key=gemini_key,
+                google_cloud_project="",
+                location=None,
+                vertex_auth_mode=None,
+            )
+        if not project:
+            logger.warning("LIVE_PROVIDER=vertex enabled without GOOGLE_CLOUD_PROJECT set.")
+
         return LiveSettings(
             provider="vertex",
             model=os.getenv("VERTEX_LIVE_MODEL", "gemini-3.8-live").strip(),
-            gemini_api_key="",
-            google_cloud_project=os.getenv("GOOGLE_CLOUD_PROJECT", "").strip(),
+            gemini_api_key=gemini_key,
+            google_cloud_project=project,
             location=location,
+            vertex_auth_mode=auth_mode,
         )
 
     return LiveSettings(
         provider="ai_studio",
-        model=os.getenv("AISTUDIO_LIVE_MODEL", "gemini-2.5-flash-native-audio-preview-12-2025").strip(),
-        gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
+        model=aistudio_model,
+        gemini_api_key=gemini_key,
         google_cloud_project="",
         location=None,
+        vertex_auth_mode=None,
     )
 
 
@@ -292,6 +365,8 @@ class LiveSessionAdapter:
             "location": self.cfg.location,
             "voice": "Orus",
             "language_code": "en-IN",
+            "vertex_auth_mode": self.cfg.vertex_auth_mode,
+            **get_cmms_info(),
         }
 
     def _build_client(self) -> genai.Client:

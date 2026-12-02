@@ -101,17 +101,44 @@ npm install
 npm run dev
 ```
 
-### Run Backend Tests & Frontend Build Check
+### Run Backend Tests, Stage 2 Benchmark & Frontend Build Check
 
 ```powershell
-# Backend (9 unit tests covering FTS5 retrieval, two-phase safety, transliteration, & API reset)
+# Backend (18 tests: FTS5 retrieval, two-phase safety, CMMS sandbox/retry, Vertex SA JSON bootstrap)
 cd backend
 .\.venv\Scripts\pytest.exe -v
+
+# Standalone reproducible Stage 2 Field Benchmark (writes docs/05_stage2_field_validation.md)
+.\.venv\Scripts\python.exe -m tests.test_vernacular_field_bench
 
 # Frontend TypeScript + Vite production build
 cd ..\frontend
 npm run build
 ```
+
+---
+
+## Stage 2 Shortlist Feedback → Implemented Proof
+
+| Shortlist / Judge Expectation | Stage 2 Upgrade Implemented | Verified Evidence |
+|---|---|---|
+| **Enterprise CMMS Integration** | Added `backend/cmms_client.py` (`CMMS_MODE=sandbox\|live`) + FastAPI router `/api/cmms-sandbox/v1/*` (`work-orders`, `inventory/reserve`, `events`), idempotent post-SQLite REST sync, and `QUEUED_RETRY` degradation on 5xx/timeout | `WO-1042 → CMMS-WO-1001` (`SYNCED`, `24 ms` sandbox sync; timeout → `QUEUED_RETRY`), surfaced in `TopTelemetryBar` + `FloorMutationsPane` |
+| **Vernacular Field Proof** | Expanded negation-aware Hinglish/Tenglish alias & stopword engine in `backend/tools.py` + 14-scenario field benchmark (`backend/tests/test_vernacular_field_bench.py`) | **14/14 (100.0%) Top-1 KB Precision**, **14/14 (100.0%) Top-3 Recall**, **1.82 ms mean / 5.05 ms P95** FTS5 latency, **5/5 (100.0%)** Guardrail + CMMS (`docs/05_stage2_field_validation.md`) |
+| **Vertex AI + $100 GCP Credits Path** | Hardened `LIVE_PROVIDER=vertex` credential loader supporting file `GOOGLE_APPLICATION_CREDENTIALS` **or** base64/inline `GCP_SERVICE_ACCOUNT_JSON` (stateless Render containers) with safe fallback to `ai_studio` | Tested in `test_vertex_service_account_json_bootstrap_and_fallback` (`live_adapter.py`) |
+| **Stage 2 Demo Choreography** | 90–105s STAR/ABT recording guide covering `75 dB` CNC noise, Tenglish barge-in, read-back safety lock, and live CMMS mirror sync | `docs/06_stage2_demo_script.md` |
+
+### Switching to Vertex AI (`LIVE_PROVIDER=vertex` + $100 GCP Credits)
+
+```env
+LIVE_PROVIDER=vertex
+GOOGLE_CLOUD_PROJECT=your-gcp-project-id
+GOOGLE_CLOUD_LOCATION=us-central1
+VERTEX_LIVE_MODEL=gemini-live-2.5-flash-preview-native-audio-09-2025
+# Use EITHER a local JSON file OR inline/base64 JSON on Render:
+GCP_SERVICE_ACCOUNT_JSON=<base64-or-json-service-account>
+```
+
+> If `GCP_SERVICE_ACCOUNT_JSON` or `GOOGLE_APPLICATION_CREDENTIALS` is invalid while a valid `GEMINI_API_KEY` is present, YantraVani logs a warning and falls back cleanly to `ai_studio` so live demos never crash.
 
 ---
 
@@ -128,10 +155,11 @@ npm run build
 
 ---
 
-## 90-Second Demo Script Cues
+## Stage 2 Demo Script Cues
 
-1. **0:00–0:15 (Hook & Noise):** Click **Start Live Mic** (optionally toggle **75 dB / 85 dB CNC Noise**). Point out `VMC-04` pulsing `ALARM 4012 · ₹18,000/hr`.
-2. **0:15–0:35 (Hinglish Retrieval):** Speak: *"Vikram, VMC-04 pe Spindle Alarm 4012 aa raha hai, manual check karke batao kya karna hai."* → Watch `First-Audio ms`, `Tool RT ms`, and `OEM-FANUC-04` citations pin in Pane 3.
-3. **0:35–0:55 (Mid-Sentence Barge-In):** Interrupt Vikram while he speaks coolant steps: *"Rukko rukko—coolant green hai, spindle motor chala vedi avuthundi aur bearing sound vasthundi! Bearing stock check karo."* → Watch `BARGE-IN DETECTED` flash, audio cut off instantly, and `SKF-6205-2RS` (`Bin B-12 · Avail: 4`) surface.
-4. **0:55–1:15 (Read-Back & Atomic Commit):** Let Vikram stage the Work Order (`AWAITING_SPEECH_CONFIRM` amber banner in Pane 2) and read it back, then speak: *"Haan, confirm karo."* → Watch `VMC-04 → UNDER_MAINTENANCE`, `SKF-6205-2RS: 4 → 2`, and `+WO-1042 OPEN` diff live.
-5. **1:15–1:30 (ROI Close):** Highlight the **Session Unit Economics** card (`~₹2/triage` vs `₹18,000/hr` downtime saved).
+See full STAR/ABT video choreography in [`docs/06_stage2_demo_script.md`](docs/06_stage2_demo_script.md). Quick flow:
+
+1. **0:00–0:15 (Hook & Noise):** Click **Reset Demo DB** + toggle **75 dB CNC Noise**. Point out `VMC-04` pulsing `ALARM 4012 · ₹18,000/hr` and `CMMS: SANDBOX`.
+2. **0:15–0:35 (Hinglish Retrieval):** Speak: *"Vikram, VMC-04 par Alarm 4012 aaya hai, motor bahut garam ho rahi hai aur humming awaz aa rahi hai."* → Watch `First-Audio ms`, `Tool RT ms`, and `OEM-FANUC-04` citations pin in Pane 3.
+3. **0:35–0:55 (Mid-Sentence Barge-In):** Interrupt Vikram while he speaks coolant steps: *"Rukko Vikram—coolant low nahi hai, bearing side nundi vibration vasthundi. Bin B-12 lo SKF-6205-2RS bearing stock check cheyyi."* → Watch audio flush instantly and `SKF-6205-2RS` (`Bin B-12 · Avail: 4`) surface.
+4. **0:55–1:32 (Read-Back & CMMS Sync):** Stage the Work Order (`AWAITING_SPEECH_CONFIRM` amber banner in Pane 2), then speak: *"Haan confirm hai, LOTO verify ho gaya—WO commit karo."* → Watch `VMC-04 → UNDER_MAINTENANCE`, `SKF-6205-2RS: 4 → 2`, and `WO-1042 → CMMS-WO-1001 · SYNCED`.

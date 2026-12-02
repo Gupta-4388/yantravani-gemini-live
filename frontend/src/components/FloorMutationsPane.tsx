@@ -29,7 +29,16 @@ function formatDiffLines(mutation: AuditMutationRow): string[] {
     const partNote = after.reserved_part_sku
       ? ` · ${after.reserved_qty}x ${after.reserved_part_sku}`
       : '';
-    return [`+${mutation.record_key} ${after.status ?? 'OPEN'} (${after.priority ?? 'CRITICAL'}${partNote})`];
+    const lines = [`+${mutation.record_key} ${after.status ?? 'OPEN'} (${after.priority ?? 'CRITICAL'}${partNote})`];
+    if (after.cmms_sync_status) {
+      const extId = after.cmms_external_id ? `: ${after.cmms_external_id}` : '';
+      const lat =
+        after.cmms_latency_ms !== undefined && after.cmms_latency_ms !== null
+          ? ` (${after.cmms_latency_ms} ms)`
+          : '';
+      lines.push(`CMMS ${after.cmms_sync_status}${extId}${lat}`);
+    }
+    return lines;
   }
   return [];
 }
@@ -188,6 +197,53 @@ export function FloorMutationsPane({ floorState, liveMutations }: FloorMutations
             </div>
           )}
         </div>
+
+        {/* Live Work Orders & CMMS Sync Strip */}
+        {floorState.work_orders.length > 0 && (
+          <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-3">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
+                Work Orders · CMMS Mirror
+              </span>
+              <span className="font-mono text-[10px] text-slate-500">
+                {floorState.provider?.cmms_mode === 'live' ? 'LIVE REST' : 'SANDBOX REST'}
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {floorState.work_orders.slice(0, 3).map((wo) => {
+                const syncStatus = wo.cmms_sync_status ?? 'SYNCED';
+                const syncStyle =
+                  syncStatus === 'SYNCED'
+                    ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300'
+                    : syncStatus === 'QUEUED_RETRY'
+                      ? 'border-amber-500/40 bg-amber-950/40 text-amber-300'
+                      : 'border-slate-700 bg-slate-900 text-slate-300';
+                return (
+                  <div
+                    key={wo.wo_id}
+                    className="flex items-center justify-between gap-2 rounded bg-slate-950/70 px-2.5 py-1.5 text-xs"
+                  >
+                    <div className="min-w-0 truncate">
+                      <span className="font-mono font-semibold text-slate-100">{wo.wo_id}</span>
+                      <span className="ml-2 text-[11px] text-slate-400">
+                        {wo.machine_id} · {wo.priority}
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10px]">
+                      {wo.cmms_external_id && (
+                        <span className="text-indigo-300">{wo.cmms_external_id}</span>
+                      )}
+                      <span className={`rounded border px-1.5 py-0.5 font-bold ${syncStyle}`}>
+                        {syncStatus}
+                        {wo.cmms_latency_ms != null ? ` · ${wo.cmms_latency_ms}ms` : ''}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Live Spare-Parts Quick Strip */}
         <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-3">

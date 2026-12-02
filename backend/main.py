@@ -17,6 +17,7 @@ from google.genai import errors as genai_errors
 from google.genai import types
 from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
 
+from cmms_client import cmms_sandbox_router
 from db import get_floor_state, init_db
 from live_adapter import LiveSessionAdapter, normalize_display_transcript
 from tools import execute_tool
@@ -38,7 +39,8 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="YantraVani Backend", version="0.2.2", lifespan=lifespan)
+app = FastAPI(title="YantraVani Backend", version="0.3.0", lifespan=lifespan)
+app.include_router(cmms_sandbox_router)
 
 cors_origins = [
     origin.strip().rstrip("/")

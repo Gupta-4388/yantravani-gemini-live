@@ -80,6 +80,22 @@ export function TopTelemetryBar({
             ({provider?.voice ?? 'Orus'} · {provider?.language_code ?? 'en-IN'})
           </span>
         </div>
+
+        <div
+          className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 md:flex ${
+            provider?.cmms_mode === 'live'
+              ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300'
+              : 'border-indigo-500/30 bg-indigo-950/40 text-indigo-200'
+          }`}
+          title={provider?.cmms_endpoint ?? '/api/cmms-sandbox/v1'}
+        >
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            CMMS
+          </span>
+          <span className="font-mono text-[11px] font-bold uppercase">
+            {provider?.cmms_mode === 'live' ? 'LIVE' : 'SANDBOX'}
+          </span>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-2.5">
