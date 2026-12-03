@@ -37,6 +37,8 @@ export function useYantraVani() {
   const [connectionState, setConnectionState] = useState<ConnectionState>('disconnected');
   const [micActive, setMicActive] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isResetting, setIsResetting] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
   const [provider, setProvider] = useState<ProviderInfo | null>(null);
   const [floorState, setFloorState] = useState<FloorState>({
     machines: [],
@@ -397,25 +399,83 @@ export function useYantraVani() {
   );
 
   const resetDemo = useCallback(async () => {
+    if (isResetting) return;
+    setIsResetting(true);
+    setResetError(null);
+    setErrorMessage(null);
+
+    const maxAttempts = 2;
+    let lastError = 'Failed to reset demo DB.';
+
     try {
-      const res = await fetch(`${API_BASE_URL}/api/reset-demo`, { method: 'POST' });
-      if (!res.ok) return;
-      const data = (await res.json()) as FloorState;
-      setFloorState(data);
-      setLiveMutations([]);
-      setCitations([]);
-      setCitationQuery('');
-      setExpandedTerms([]);
-      setBubbles([]);
-      setFirstAudioMs(null);
-      setLastToolTiming(null);
-      setBargeInFlash(false);
-      activeUserIdRef.current = null;
-      activeModelIdRef.current = null;
-    } catch {
-      setErrorMessage('Failed to reset demo database.');
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => controller.abort(), 15000);
+        try {
+          const res = await fetch(`${API_BASE_URL}/api/reset-demo`, {
+            method: 'POST',
+            signal: controller.signal,
+          });
+          if (res.ok) {
+            const data = (await res.json()) as FloorState;
+            setFloorState(data);
+            if (data.provider) setProvider(data.provider);
+            setLiveMutations(data.audit_mutations ?? []);
+            setCitations([]);
+            setCitationQuery('');
+            setExpandedTerms([]);
+            setBubbles([]);
+            setFirstAudioMs(null);
+            setLastToolTiming(null);
+            setBargeInFlash(false);
+            setResetError(null);
+            setErrorMessage(null);
+            activeUserIdRef.current = null;
+            activeModelIdRef.current = null;
+            return;
+          }
+
+          let detail = `HTTP ${res.status}`;
+          try {
+            const errJson = (await res.json()) as { detail?: string; message?: string };
+            if (errJson.detail || errJson.message) {
+              detail = errJson.detail || errJson.message || detail;
+            }
+          } catch {
+            // Response body wasn't JSON (e.g. 502/503 proxy page while Render wakes up)
+          }
+
+          const transientWake = res.status === 502 || res.status === 503 || res.status === 504;
+          if (transientWake && attempt < maxAttempts) {
+            setResetError('Backend waking on Render — retrying...');
+            await new Promise((resolve) => window.setTimeout(resolve, 1500));
+            continue;
+          }
+          lastError = transientWake
+            ? 'Backend is still waking up on Render — click Reset Demo DB again in a few seconds.'
+            : `Failed to reset demo DB (${detail}).`;
+          break;
+        } catch (err) {
+          const isAbort = err instanceof DOMException && err.name === 'AbortError';
+          if (attempt < maxAttempts) {
+            setResetError('Backend waking on Render — retrying...');
+            await new Promise((resolve) => window.setTimeout(resolve, 1500));
+            continue;
+          }
+          lastError = isAbort
+            ? 'Backend wake-up timed out on Render — click Reset Demo DB again.'
+            : 'Cannot reach backend (may still be waking up on Render).';
+        } finally {
+          window.clearTimeout(timeoutId);
+        }
+      }
+
+      setResetError(lastError);
+      setErrorMessage(lastError);
+    } finally {
+      setIsResetting(false);
     }
-  }, []);
+  }, [isResetting]);
 
   useEffect(() => {
     return () => {
@@ -427,6 +487,8 @@ export function useYantraVani() {
     connectionState,
     micActive,
     errorMessage,
+    isResetting,
+    resetError,
     provider,
     floorState,
     firstAudioMs,

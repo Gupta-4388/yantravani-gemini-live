@@ -219,11 +219,34 @@ def test_rest_api_state_and_reset_demo(tmp_path: Path, monkeypatch: pytest.Monke
     res_reset = client.post("/api/reset-demo")
     assert res_reset.status_code == 200
     reset_body = res_reset.json()
+    assert reset_body["status"] == "ok"
     vmc = next(m for m in reset_body["machines"] if m["machine_id"] == "VMC-04")
     bearing = next(p for p in reset_body["spare_parts"] if p["part_sku"] == "SKF-6205-2RS")
     assert vmc["status"] == "ALARM"
+    assert vmc["active_alarm_code"] == "4012"
     assert bearing["available_qty"] == 4
     assert bearing["reserved_qty"] == 0
+    assert reset_body["audit_mutations"] == []
+    assert [wo["wo_id"] for wo in reset_body["work_orders"]] == ["WO-1041"]
+
+    # Calling POST /api/reset-demo a second time back-to-back must remain idempotent and 200 OK
+    res_reset_twice = client.post("/api/reset-demo")
+    assert res_reset_twice.status_code == 200
+    twice_body = res_reset_twice.json()
+    assert twice_body["status"] == "ok"
+    assert len(twice_body["machines"]) == 4
+    assert [wo["wo_id"] for wo in twice_body["work_orders"]] == ["WO-1041"]
+    assert client.get("/api/cmms-sandbox/v1/events").json()["events"] == []
+
+    # FTS5 index must remain intact after consecutive in-place resets
+    kb_after = search_enterprise_kb(
+        query="motor garam humming awaz",
+        machine_model="Fanuc 0i-MF Plus",
+        alarm_code="4012",
+        db_path=db_file,
+    )
+    assert kb_after["status"] == "ok"
+    assert kb_after["citations"][0]["doc_id"] == "OEM-FANUC-04"
 
 
 def test_live_adapter_configuration(monkeypatch: pytest.MonkeyPatch) -> None:

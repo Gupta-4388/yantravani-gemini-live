@@ -9,6 +9,8 @@ function App() {
     connectionState,
     micActive,
     errorMessage,
+    isResetting,
+    resetError,
     provider,
     floorState,
     firstAudioMs,
@@ -39,6 +41,8 @@ function App() {
         noiseLevel={noiseLevel}
         onNoiseLevelChange={setNoiseLevel}
         onResetDemo={resetDemo}
+        isResetting={isResetting}
+        resetError={resetError}
       />
 
       <main className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 p-3.5 lg:grid-cols-12">

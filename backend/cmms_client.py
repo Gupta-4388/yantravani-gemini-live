@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import time
 import uuid
 from pathlib import Path
@@ -91,6 +92,41 @@ def _log_sandbox_event(
             utc_now_iso(),
         ),
     )
+
+
+def reset_sandbox_store(
+    conn: sqlite3.Connection | None = None,
+    db_path: str | Path | None = None,
+) -> None:
+    """Safely clear CMMS sandbox orders/events without failing if empty or uninitialized."""
+    owns_conn = conn is None
+    target_conn = conn
+    if owns_conn:
+        try:
+            target_conn = get_connection(db_path)
+        except Exception as exc:
+            logger.debug("Skipping CMMS sandbox reset on uninitialized store: %s", exc)
+            return
+
+    assert target_conn is not None
+    try:
+        existing_tables = {
+            row["name"]
+            for row in target_conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('cmms_sandbox_events', 'cmms_sandbox_orders');"
+            ).fetchall()
+        }
+        if "cmms_sandbox_events" in existing_tables:
+            target_conn.execute("DELETE FROM cmms_sandbox_events;")
+        if "cmms_sandbox_orders" in existing_tables:
+            target_conn.execute("DELETE FROM cmms_sandbox_orders;")
+        if owns_conn:
+            target_conn.commit()
+    except sqlite3.OperationalError as exc:
+        logger.debug("CMMS sandbox tables not ready during reset: %s", exc)
+    finally:
+        if owns_conn:
+            target_conn.close()
 
 
 def sandbox_create_work_order(

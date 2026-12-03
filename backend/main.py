@@ -11,14 +11,14 @@ from pathlib import Path
 from typing import Any, Callable
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from google.genai import errors as genai_errors
 from google.genai import types
 from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
 
-from cmms_client import cmms_sandbox_router
-from db import get_floor_state, init_db
+from cmms_client import cmms_sandbox_router, reset_sandbox_store
+from db import get_floor_state, init_db, reset_demo_db
 from live_adapter import LiveSessionAdapter, normalize_display_transcript
 from tools import execute_tool
 from transliterator import ControlTokenBreaker, sanitize_transcript_chunk
@@ -74,10 +74,18 @@ async def api_state() -> dict[str, Any]:
 
 @app.post("/api/reset-demo")
 async def api_reset_demo() -> dict[str, Any]:
-    """Re-seed SQLite database cleanly between live demo takes."""
-    init_db(reset=True)
-    adapter = LiveSessionAdapter()
-    return {"status": "ok", **get_floor_state(), "provider": adapter.info()}
+    """Atomically re-seed SQLite tables and CMMS sandbox store cleanly in place."""
+    try:
+        reset_demo_db()
+        reset_sandbox_store()
+        adapter = LiveSessionAdapter()
+        return {"status": "ok", **get_floor_state(), "provider": adapter.info()}
+    except Exception as exc:
+        logger.exception("Failed to reset demo DB: %s", exc)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to reset demo DB: {exc}",
+        ) from exc
 
 
 async def _send_json(ws: WebSocket, payload: dict[str, Any]) -> None:

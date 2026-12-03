@@ -11,6 +11,8 @@ interface TopTelemetryBarProps {
   noiseLevel: NoiseLevel;
   onNoiseLevelChange: (level: NoiseLevel) => void;
   onResetDemo: () => void;
+  isResetting?: boolean;
+  resetError?: string | null;
 }
 
 const NOISE_OPTIONS: { value: NoiseLevel; label: string }[] = [
@@ -27,6 +29,8 @@ export function TopTelemetryBar({
   noiseLevel,
   onNoiseLevelChange,
   onResetDemo,
+  isResetting = false,
+  resetError = null,
 }: TopTelemetryBarProps) {
   const statusMeta = {
     connected: { dot: 'bg-emerald-400 animate-pulse', text: 'LIVE AUDIO', color: 'text-emerald-300' },
@@ -145,13 +149,23 @@ export function TopTelemetryBar({
           </div>
         </div>
 
+        {resetError && (
+          <span
+            className="max-w-xs truncate rounded-md border border-amber-500/40 bg-amber-950/50 px-2.5 py-1 text-[11px] font-medium text-amber-200"
+            title={resetError}
+          >
+            {resetError}
+          </span>
+        )}
+
         <button
           type="button"
           onClick={onResetDemo}
-          className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-amber-500/50 hover:bg-slate-800 hover:text-amber-300"
+          disabled={isResetting}
+          className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-amber-500/50 hover:bg-slate-800 hover:text-amber-300 disabled:cursor-wait disabled:opacity-60"
         >
-          <RotateCcw className="h-3.5 w-3.5" />
-          Reset Demo DB
+          <RotateCcw className={`h-3.5 w-3.5 ${isResetting ? 'animate-spin text-amber-300' : ''}`} />
+          {isResetting ? 'Resetting...' : 'Reset Demo DB'}
         </button>
       </div>
     </header>

@@ -503,8 +503,12 @@ def test_cmms_sandbox_endpoints_and_reset_cycle(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_file))
     init_db(db_path=db_file, reset=True)
 
+    from cmms_client import reset_sandbox_store
     from fastapi.testclient import TestClient
     from main import app
+
+    # Must never fail on an uninitialized/empty DB store
+    reset_sandbox_store(db_path=tmp_path / "uninitialized_sandbox.db")
 
     with TestClient(app) as client:
         wo_resp = client.post(

@@ -423,10 +423,40 @@ def _ensure_work_order_cmms_columns(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE work_orders ADD COLUMN cmms_latency_ms INTEGER;")
 
 
+def _reset_existing_tables(conn: sqlite3.Connection) -> None:
+    """Atomically clear operational/seeded rows and re-seed baseline inside BEGIN IMMEDIATE."""
+    conn.execute("BEGIN IMMEDIATE;")
+    try:
+        conn.execute("DELETE FROM cmms_sandbox_events;")
+        conn.execute("DELETE FROM cmms_sandbox_orders;")
+        conn.execute("DELETE FROM audit_mutations;")
+        conn.execute("DELETE FROM work_orders;")
+        conn.execute("DELETE FROM pending_actions;")
+        conn.execute("DELETE FROM knowledge_chunks;")
+        conn.execute("DELETE FROM spare_parts_inventory;")
+        conn.execute("DELETE FROM machines;")
+        has_seq = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence';"
+        ).fetchone()
+        if has_seq is not None:
+            conn.execute("DELETE FROM sqlite_sequence WHERE name='knowledge_chunks';")
+        _seed_data(conn)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def reset_demo_db(db_path: str | Path | None = None) -> Path:
+    """Reset shop-floor SQLite database atomically in place without unlinking active WAL files."""
+    return init_db(db_path=db_path, reset=True)
+
+
 def init_db(db_path: str | Path | None = None, reset: bool = False) -> Path:
     """Create schema if missing and seed MSME shop-floor data.
 
-    When ``reset=True``, clears all tables and restores the deterministic demo baseline.
+    When ``reset=True``, clears operational/catalog rows inside an atomic ``BEGIN IMMEDIATE``
+    transaction and restores the deterministic demo baseline without removing active DB/WAL files.
     """
     resolved = resolve_db_path(db_path)
     conn = get_connection(resolved)
@@ -434,22 +464,19 @@ def init_db(db_path: str | Path | None = None, reset: bool = False) -> Path:
         conn.executescript(SCHEMA_SQL)
         _ensure_work_order_cmms_columns(conn)
         if reset:
-            conn.execute("DELETE FROM cmms_sandbox_events;")
-            conn.execute("DELETE FROM cmms_sandbox_orders;")
-            conn.execute("DELETE FROM audit_mutations;")
-            conn.execute("DELETE FROM work_orders;")
-            conn.execute("DELETE FROM pending_actions;")
-            conn.execute("DELETE FROM knowledge_chunks;")
-            conn.execute("DELETE FROM spare_parts_inventory;")
-            conn.execute("DELETE FROM machines;")
-            conn.execute("DELETE FROM sqlite_sequence WHERE name='knowledge_chunks';")
-            _seed_data(conn)
-            conn.commit()
+            _reset_existing_tables(conn)
         else:
             existing = conn.execute("SELECT COUNT(*) FROM machines;").fetchone()[0]
             if existing == 0:
-                _seed_data(conn)
-                conn.commit()
+                conn.execute("BEGIN IMMEDIATE;")
+                try:
+                    # Re-check under write lock so concurrent startup workers do not double-seed
+                    if conn.execute("SELECT COUNT(*) FROM machines;").fetchone()[0] == 0:
+                        _seed_data(conn)
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                    raise
     finally:
         conn.close()
     return resolved
