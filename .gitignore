@@ -25,3 +25,5 @@ frontend/dist/
 # OS / Editor
 .DS_Store
 Thumbs.db
+
+docs/06_stage2_demo_script.md
