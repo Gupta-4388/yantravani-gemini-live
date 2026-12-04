@@ -154,12 +154,3 @@ GCP_SERVICE_ACCOUNT_JSON=<base64-or-json-service-account>
 | **Target B2B SaaS Pricing** | **₹2,999 / month / floor** | 500 triage mins (~42%–75%+ gross margin; 1 avoided hour pays for 2–6 months) |
 
 ---
-
-## Stage 2 Demo Script Cues
-
-See full STAR/ABT video choreography in [`docs/06_stage2_demo_script.md`](docs/06_stage2_demo_script.md). Quick flow:
-
-1. **0:00–0:15 (Hook & Noise):** Click **Reset Demo DB** + toggle **75 dB CNC Noise**. Point out `VMC-04` pulsing `ALARM 4012 · ₹18,000/hr` and `CMMS: SANDBOX`.
-2. **0:15–0:35 (Hinglish Retrieval):** Speak: *"Vikram, VMC-04 par Alarm 4012 aaya hai, motor bahut garam ho rahi hai aur humming awaz aa rahi hai."* → Watch `First-Audio ms`, `Tool RT ms`, and `OEM-FANUC-04` citations pin in Pane 3.
-3. **0:35–0:55 (Mid-Sentence Barge-In):** Interrupt Vikram while he speaks coolant steps: *"Rukko Vikram—coolant low nahi hai, bearing side nundi vibration vasthundi. Bin B-12 lo SKF-6205-2RS bearing stock check cheyyi."* → Watch audio flush instantly and `SKF-6205-2RS` (`Bin B-12 · Avail: 4`) surface.
-4. **0:55–1:32 (Read-Back & CMMS Sync):** Stage the Work Order (`AWAITING_SPEECH_CONFIRM` amber banner in Pane 2), then speak: *"Haan confirm hai, LOTO verify ho gaya—WO commit karo."* → Watch `VMC-04 → UNDER_MAINTENANCE`, `SKF-6205-2RS: 4 → 2`, and `WO-1042 → CMMS-WO-1001 · SYNCED`.
